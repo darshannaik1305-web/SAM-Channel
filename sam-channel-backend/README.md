@@ -4,7 +4,10 @@
 **SAM Channel** is a company communication and broadcast platform inspired by WhatsApp Channels. It provides a reliable one-way broadcast channel model where channel administrators publish announcements, job/internship opportunities, critical updates, and external application links to subscribed employees and members.
 
 - **Broadcast Model:** Channel administrators post updates; users view content, react, and click links.
-- **Phase Implemented:** **Phase 2 – Authentication & Role Foundation**.
+- **Phases Implemented:**
+  - **Phase 1:** Foundation & Project Architecture.
+  - **Phase 2:** Authentication, Roles, Email OTP & Security Foundation.
+  - **Phase 3:** Channel Management & Scoped Channel Admin Assignments.
 
 ---
 
@@ -14,11 +17,11 @@
 | **Language** | Java | **21 (LTS)** |
 | **Framework** | Spring Boot | **4.1.2** (Spring Framework 7.0.10) |
 | **Build Tool** | Apache Maven | **3.9.16** |
-| **Database** | MongoDB | Spring Data MongoDB 2026.0.2 |
+| **Database** | MongoDB | Spring Data MongoDB 2026.0.2 / MongoDB Atlas |
 | **Security** | Spring Security & JJWT | JJWT 0.12.6, BCrypt (strength 12) |
 | **Email Delivery** | Spring Boot Starter Mail | Jakarta Mail / SMTP TLS |
 | **Validation** | Jakarta Bean Validation | Hibernate Validator 9.x |
-| **Testing** | JUnit 5 & Mockito | 38 automated unit & integration tests |
+| **Testing** | JUnit 5 & Mockito | 64 automated unit & integration tests (0 failures) |
 
 ---
 
@@ -33,37 +36,50 @@ com.samchannel.sam_channel_backend
 │   └── SuperAdminBootstrap.java         # Initial Super Admin seed on startup
 │
 ├── controller/
-│   └── AuthController.java              # REST endpoints (/api/auth/*)
+│   ├── AuthController.java              # REST endpoints (/api/auth/*)
+│   └── ChannelController.java           # Channel REST endpoints (/api/channels/*)
 │
 ├── dto/
 │   ├── request/
 │   │   ├── SendOtpRequest.java          # Validates email format
 │   │   ├── RegisterRequest.java         # Name, email, OTP, password, confirmPassword
-│   │   └── LoginRequest.java            # Email and password
+│   │   ├── LoginRequest.java            # Email and password
+│   │   ├── CreateChannelRequest.java    # Channel name, description, channelType
+│   │   └── AssignChannelAdminRequest.java # Target user ID to assign as admin
 │   └── response/
 │       ├── ApiResponse.java             # Standard wrapper: success, message, data
 │       ├── AuthResponse.java            # Access token, tokenType, and UserResponse
-│       └── UserResponse.java            # Safe user projection (id, name, email, role)
+│       ├── UserResponse.java            # Safe user projection (id, name, email, role)
+│       ├── ChannelResponse.java         # Channel metadata projection
+│       └── ChannelAdminResponse.java    # Assigned channel admin profile (without credentials)
 │
 ├── entity/
+│   ├── User.java                        # MongoDB document for users & roles
 │   ├── EmailOtp.java                    # MongoDB document for OTP hash & rate limits
-│   └── User.java                        # MongoDB document for users & roles
+│   ├── Channel.java                     # MongoDB document for broadcast channels
+│   └── ChannelAdminAssignment.java      # Scoped assignment relationship document
 │
 ├── enums/
-│   └── Role.java                        # SUPER_ADMIN, CHANNEL_ADMIN, USER
+│   ├── Role.java                        # SUPER_ADMIN, CHANNEL_ADMIN, USER
+│   └── ChannelType.java                 # PUBLIC, PRIVATE
 │
 ├── exception/
 │   ├── ApiException.java                # Base runtime API exception
-│   ├── ResourceAlreadyExistsException.java # 409 Conflict (e.g. duplicate email)
+│   ├── ResourceNotFoundException.java   # 404 Not Found (e.g. missing channel or user)
+│   ├── ResourceAlreadyExistsException.java # 409 Conflict (duplicate email, channel, assignment)
+│   ├── BadRequestException.java         # 400 Bad Request (invalid roles, IDs)
 │   ├── InvalidCredentialsException.java # 401 Unauthorized
 │   ├── InvalidOtpException.java         # 400 Bad Request (expired/incorrect OTP)
 │   ├── OtpCooldownException.java        # 429 Too Many Requests (60s resend cooldown)
 │   ├── AccountDisabledException.java    # 403 Forbidden (disabled accounts)
+│   ├── EmailDeliveryException.java      # 500 Internal Server Error (SMTP errors)
 │   └── GlobalExceptionHandler.java      # Centralized @RestControllerAdvice
 │
 ├── repository/
+│   ├── UserRepository.java              # MongoDB repository for users
 │   ├── EmailOtpRepository.java          # MongoDB repository for OTPs
-│   └── UserRepository.java              # MongoDB repository for users
+│   ├── ChannelRepository.java           # MongoDB repository for channels
+│   └── ChannelAdminAssignmentRepository.java # MongoDB repository for channel admins
 │
 ├── security/
 │   ├── CustomUserDetails.java           # Bridges User document to Spring UserDetails
@@ -74,6 +90,7 @@ com.samchannel.sam_channel_backend
 │
 ├── service/
 │   ├── AuthService.java                 # Coordinates OTP, registration, login, profile
+│   ├── ChannelService.java              # Channel creation, retrieval, and admin assignment
 │   ├── EmailService.java                # SMTP email delivery with HTML template
 │   ├── JwtService.java                  # Token generation, claims, and HMAC validation
 │   ├── OtpService.java                  # OTP generation, BCrypt hash, rate limiting
@@ -84,316 +101,319 @@ com.samchannel.sam_channel_backend
 
 ---
 
-## 4. Roles and Permissions Matrix
-| Role | Can Register Publicly? | Capabilities & Scope |
-| :--- | :---: | :--- |
-| **USER** | **Yes** | Verified via email OTP. Can join public channels, request to join private channels, view posts, react, click links. Cannot publish content. |
-| **CHANNEL_ADMIN** | **No** | Assigned to specific channels by `SUPER_ADMIN` in Phase 3. Can publish posts, manage channel feed, approve/reject join requests for assigned channel. |
-| **SUPER_ADMIN** | **No** | Bootstrapped securely via environment variables. Creates public/private channels and assigns Channel Admins. |
+## 4. Database Architecture & Collections
+
+### A. Collection: `channels`
+Represents broadcast channels created by a `SUPER_ADMIN`.
+- **`id`** (`String` / ObjectId): Unique identifier.
+- **`name`** (`String`): Channel title. Enforced unique (case-insensitive in business logic + unique index).
+- **`description`** (`String`): Purpose of the channel.
+- **`channelType`** (`ChannelType`): `PUBLIC` or `PRIVATE`.
+- **`createdBy`** (`String`): User ID of the creating Super Admin (derived securely from the JWT session).
+- **`createdAt`** (`Instant`): Creation timestamp.
+- **`updatedAt`** (`Instant`): Last update timestamp.
+- **`active`** (`boolean`): Active status flag (default `true`).
+
+### B. Collection: `channel_admin_assignments`
+Enforces channel-scoped administration without altering the user's global role.
+- **`id`** (`String` / ObjectId): Unique assignment record ID.
+- **`channelId`** (`String`): Reference to `channels.id`.
+- **`userId`** (`String`): Reference to `users.id`.
+- **`assignedBy`** (`String`): Super Admin User ID who granted the assignment.
+- **`assignedAt`** (`Instant`): Timestamp of the assignment.
+- **Index:** Compound unique index on `{ channelId: 1, userId: 1 }` to prevent duplicate assignments at both application and database layers.
+
+### C. Scoped Channel-Admin Authorization Explained
+Rather than mutating a user's role to a global `CHANNEL_ADMIN` inside the `users` table:
+1. The user's account remains `Role.USER` in `users`.
+2. Their administrative authority is strictly isolated to specific channels via the `channel_admin_assignments` table.
+3. This ensures:
+   - A user can administer Channel A without gaining privileges over Channel B.
+   - The user retains normal member behavior in all other channels.
+   - A single user can administer multiple channels simultaneously.
+   - A single channel can have multiple independent admins.
+   - Global `SUPER_ADMIN` accounts are prevented from being assigned as Channel Admins.
 
 ---
 
-## 5. Environment Variables & Configuration
-Credentials and environment-specific settings are externalized:
+## 5. Phase 3 API Endpoint Documentation
 
-| Variable | Default Value | Description |
-| :--- | :--- | :--- |
-| `MONGODB_URI` | `mongodb://localhost:27017/sam_channel` | MongoDB connection URI |
-| `MONGODB_DATABASE` | `sam_channel` | MongoDB database name |
-| `JWT_SECRET` | *(Secure 256-bit fallback key)* | HMAC-SHA256 signing secret key |
-| `JWT_EXPIRATION` | `86400000` (24 hours in ms) | JWT lifespan in milliseconds |
-| `MAIL_HOST` | `smtp.gmail.com` | SMTP server host |
-| `MAIL_PORT` | `587` | SMTP server port |
-| `MAIL_USERNAME` | *(empty)* | SMTP username (e.g. your Gmail) |
-| `MAIL_PASSWORD` | *(empty)* | SMTP App Password (not your account password) |
-| `MAIL_FROM` | `noreply@samchannel.com` | From address in outbound emails |
-| `SUPER_ADMIN_NAME` | `Super Admin` | Initial Super Admin name |
-| `SUPER_ADMIN_EMAIL` | *(empty)* | Initial Super Admin email |
-| `SUPER_ADMIN_PASSWORD` | *(empty)* | Initial Super Admin password (BCrypt hashed) |
-| `FRONTEND_ORIGIN` | `http://localhost:3000` | Allowed CORS origin for React frontend |
-
-### Setting Environment Variables in Windows PowerShell
-```powershell
-$env:MONGODB_URI="mongodb://localhost:27017/sam_channel"
-$env:JWT_SECRET="YourVeryLongAndSecure256BitSecretKeyHere1234567890"
-$env:MAIL_HOST="smtp.gmail.com"
-$env:MAIL_PORT="587"
-$env:MAIL_USERNAME="youremail@gmail.com"
-$env:MAIL_PASSWORD="your-16-char-app-password"
-$env:MAIL_FROM="noreply@samchannel.com"
-$env:SUPER_ADMIN_NAME="Super Admin"
-$env:SUPER_ADMIN_EMAIL="admin@samchannel.com"
-$env:SUPER_ADMIN_PASSWORD="Admin@SecurePassword2026"
-$env:FRONTEND_ORIGIN="http://localhost:3000"
-```
+| Method | Endpoint | Authorization | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/channels` | `SUPER_ADMIN` | Create a new channel (PUBLIC / PRIVATE) |
+| `GET` | `/api/channels` | `Authenticated` | List all channels |
+| `GET` | `/api/channels/{channelId}` | `Authenticated` | Get channel details by ID |
+| `POST` | `/api/channels/{channelId}/admins` | `SUPER_ADMIN` | Assign an existing USER as Channel Admin |
+| `GET` | `/api/channels/{channelId}/admins` | `SUPER_ADMIN` | List all admins assigned to a channel |
 
 ---
 
-## 6. End-to-End Workflows
-
-### A. OTP Verification Workflow
-1. User provides email via `POST /api/auth/send-otp`.
-2. Input is validated and normalized to lowercase.
-3. System ensures email is not already registered.
-4. Checks 60-second cooldown from the last issued OTP.
-5. Invalidates any prior active OTPs for this email.
-6. Generates a cryptographically secure 6-digit random number using `SecureRandom`.
-7. Hashes OTP using BCrypt and saves in `email_otps` with a 5-minute validity (`expiresAt`) and 10-minute MongoDB TTL index.
-8. Sends professional HTML email with the code.
-9. Responds with generic safe confirmation: `"If the address is eligible, an OTP has been sent."` (Plain OTP is never returned).
-
-### B. User Registration Workflow
-1. User submits `name`, `email`, `otp`, `password`, `confirmPassword` to `POST /api/auth/register`.
-2. Validates password complexity: minimum 8 characters, at least 1 uppercase, 1 lowercase, 1 digit, and 1 special character.
-3. Verifies `password` equals `confirmPassword`.
-4. Checks email uniqueness in MongoDB.
-5. Verifies OTP against stored BCrypt hash:
-   - Rejects if expired.
-   - Rejects if attempts exceed 5 (with remaining attempt feedback).
-   - Consumes OTP atomically (`consumed = true`) to prevent replay attacks.
-6. Hashes password using BCrypt (cost factor 12).
-7. Automatically assigns `Role.USER`.
-8. Saves user to `users` collection and returns `201 Created` with `UserResponse` (password and OTP are omitted).
-
-### C. Login Workflow
-1. User submits `email` and `password` to `POST /api/auth/login`.
-2. Normalizes email and retrieves user record.
-3. Verifies BCrypt password hash.
-4. Checks `enabled` status.
-5. Generates signed JWT token with claims: `id` (User ID), `email`, `role`, and `sub`.
-6. Returns `200 OK` with `accessToken`, `tokenType: "Bearer"`, and `UserResponse`.
-
-### D. Current User (`/api/auth/me`)
-1. Client sends `Authorization: Bearer <accessToken>`.
-2. `JwtAuthenticationFilter` validates token signature and expiration.
-3. Loads user details from database into `SecurityContextHolder`.
-4. Endpoint reads principal identity and returns user profile.
-
----
-
-## 7. API Endpoint Contracts (For Frontend Integration)
-
-### 1. Send OTP
-- **URL:** `/api/auth/send-otp`
-- **Method:** `POST`
-- **Auth:** Public
-- **Headers:** `Content-Type: application/json`
-- **Request Body:**
+### Endpoint 1: Create Channel
+- **URL:** `POST /api/channels`
+- **Auth:** Requires JWT with `ROLE_SUPER_ADMIN`
+- **Headers:** 
+  - `Content-Type: application/json`
+  - `Authorization: Bearer <SUPER_ADMIN_JWT>`
+- **Request Body (Public Channel):**
 ```json
 {
-  "email": "user@example.com"
+  "name": "Company Announcements",
+  "description": "Official company announcements and updates.",
+  "channelType": "PUBLIC"
 }
 ```
-- **Success Response (200 OK):**
+- **Request Body (Private Channel):**
+```json
+{
+  "name": "Management Updates",
+  "description": "Private channel for leadership communications.",
+  "channelType": "PRIVATE"
+}
+```
+- **Success Response (`201 Created`):**
 ```json
 {
   "success": true,
-  "message": "If the address is eligible, an OTP has been sent."
-}
-```
-- **Error Responses:**
-  - `400 Bad Request` (Invalid email format)
-  - `409 Conflict` (Email already registered)
-  - `429 Too Many Requests` (Resend cooldown active, e.g. "Please wait 45 seconds before requesting another OTP")
-
----
-
-### 2. Register
-- **URL:** `/api/auth/register`
-- **Method:** `POST`
-- **Auth:** Public
-- **Headers:** `Content-Type: application/json`
-- **Request Body:**
-```json
-{
-  "name": "Alex Morgan",
-  "email": "user@example.com",
-  "otp": "654321",
-  "password": "Password@123",
-  "confirmPassword": "Password@123"
-}
-```
-- **Success Response (201 Created):**
-```json
-{
-  "success": true,
-  "message": "Registration successful",
+  "message": "Channel created successfully",
   "data": {
     "id": "67484df3a1b2c3d4e5f60789",
-    "name": "Alex Morgan",
-    "email": "user@example.com",
-    "role": "USER"
+    "name": "Company Announcements",
+    "description": "Official company announcements and updates.",
+    "channelType": "PUBLIC",
+    "createdBy": "67484cf0a1b2c3d4e5f60001",
+    "createdAt": "2026-11-30T10:00:00Z",
+    "updatedAt": "2026-11-30T10:00:00Z",
+    "active": true
   }
 }
 ```
 - **Error Responses:**
-  - `400 Bad Request` (Invalid/expired OTP, password mismatch, or weak password)
-  - `409 Conflict` (Email already registered)
+  - `400 Bad Request` (Missing name, invalid channel type)
+  - `401 Unauthorized` (Missing or invalid JWT token)
+  - `403 Forbidden` (User does not hold `SUPER_ADMIN` role)
+  - `409 Conflict` (Channel name already exists)
 
 ---
 
-### 3. Login
-- **URL:** `/api/auth/login`
-- **Method:** `POST`
-- **Auth:** Public
-- **Headers:** `Content-Type: application/json`
-- **Request Body:**
-```json
-{
-  "email": "user@example.com",
-  "password": "Password@123"
-}
-```
-- **Success Response (200 OK):**
+### Endpoint 2: Get All Channels
+- **URL:** `GET /api/channels`
+- **Auth:** Requires JWT (any authenticated user: `USER`, `CHANNEL_ADMIN`, or `SUPER_ADMIN`)
+- **Headers:** `Authorization: Bearer <JWT>`
+- **Success Response (`200 OK`):**
 ```json
 {
   "success": true,
-  "message": "Login successful",
-  "data": {
-    "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "tokenType": "Bearer",
-    "user": {
+  "message": "Channels retrieved successfully",
+  "data": [
+    {
       "id": "67484df3a1b2c3d4e5f60789",
-      "name": "Alex Morgan",
-      "email": "user@example.com",
-      "role": "USER"
+      "name": "Company Announcements",
+      "description": "Official company announcements and updates.",
+      "channelType": "PUBLIC",
+      "createdBy": "67484cf0a1b2c3d4e5f60001",
+      "createdAt": "2026-11-30T10:00:00Z",
+      "updatedAt": "2026-11-30T10:00:00Z",
+      "active": true
     }
-  }
+  ]
 }
 ```
-- **Error Responses:**
-  - `401 Unauthorized` (Invalid email or password)
-  - `403 Forbidden` (Account is disabled)
 
 ---
 
-### 4. Get Current User
-- **URL:** `/api/auth/me`
-- **Method:** `GET`
-- **Auth:** Requires JWT Bearer Token
-- **Headers:** `Authorization: Bearer <accessToken>`
-- **Success Response (200 OK):**
+### Endpoint 3: Get Channel by ID
+- **URL:** `GET /api/channels/{channelId}`
+- **Auth:** Requires JWT (any authenticated user)
+- **Headers:** `Authorization: Bearer <JWT>`
+- **Success Response (`200 OK`):**
 ```json
 {
   "success": true,
-  "message": "User details fetched successfully",
+  "message": "Channel details retrieved successfully",
   "data": {
     "id": "67484df3a1b2c3d4e5f60789",
-    "name": "Alex Morgan",
-    "email": "user@example.com",
-    "role": "USER"
+    "name": "Company Announcements",
+    "description": "Official company announcements and updates.",
+    "channelType": "PUBLIC",
+    "createdBy": "67484cf0a1b2c3d4e5f60001",
+    "createdAt": "2026-11-30T10:00:00Z",
+    "updatedAt": "2026-11-30T10:00:00Z",
+    "active": true
   }
 }
 ```
 - **Error Responses:**
-  - `401 Unauthorized` (Missing, invalid, or expired JWT token)
+  - `404 Not Found` (Channel does not exist)
 
 ---
 
-## 8. Postman Testing Sequence
+### Endpoint 4: Assign Channel Admin
+- **URL:** `POST /api/channels/{channelId}/admins`
+- **Auth:** Requires JWT with `ROLE_SUPER_ADMIN`
+- **Headers:**
+  - `Content-Type: application/json`
+  - `Authorization: Bearer <SUPER_ADMIN_JWT>`
+- **Request Body:**
+```json
+{
+  "userId": "67484ef1a1b2c3d4e5f60555"
+}
+```
+- **Success Response (`201 Created`):**
+```json
+{
+  "success": true,
+  "message": "Channel admin assigned successfully",
+  "data": {
+    "userId": "67484ef1a1b2c3d4e5f60555",
+    "name": "Jane Doe",
+    "email": "jane@example.com",
+    "role": "USER",
+    "assignedAt": "2026-11-30T10:15:00Z"
+  }
+}
+```
+- **Error Responses:**
+  - `400 Bad Request` (Attempting to assign a `SUPER_ADMIN` or invalid user role)
+  - `403 Forbidden` (User does not hold `SUPER_ADMIN` role)
+  - `404 Not Found` (Channel or User does not exist)
+  - `409 Conflict` (User is already an assigned admin for this channel)
 
-Follow this step-by-step sequence in Postman:
+---
 
-1. **Step 1: Request Registration OTP**
-   - **Method:** `POST`
-   - **URL:** `http://localhost:8080/api/auth/send-otp`
-   - **Body (raw JSON):**
-     ```json
-     { "email": "testuser@yourdomain.com" }
-     ```
-   - **Expected Status:** `200 OK`.
+### Endpoint 5: Get Assigned Channel Admins
+- **URL:** `GET /api/channels/{channelId}/admins`
+- **Auth:** Requires JWT with `ROLE_SUPER_ADMIN`
+- **Headers:** `Authorization: Bearer <SUPER_ADMIN_JWT>`
+- **Success Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "message": "Assigned channel admins retrieved successfully",
+  "data": [
+    {
+      "userId": "67484ef1a1b2c3d4e5f60555",
+      "name": "Jane Doe",
+      "email": "jane@example.com",
+      "role": "USER",
+      "assignedAt": "2026-11-30T10:15:00Z"
+    }
+  ]
+}
+```
+- **Error Responses:**
+  - `403 Forbidden` (Non-Super Admin access)
+  - `404 Not Found` (Channel does not exist)
 
-2. **Step 2: Check Email Inbox**
-   - Open recipient inbox and retrieve the 6-digit code.
+---
 
-3. **Step 3: Register User with OTP**
-   - **Method:** `POST`
-   - **URL:** `http://localhost:8080/api/auth/register`
-   - **Body (raw JSON):**
+## 6. Complete Postman Testing Sequence for Phase 3
+
+Set up the following testing flow in Postman:
+
+1. **Step 1: Super Admin Login**
+   - `POST http://localhost:8080/api/auth/login`
+   - Body:
      ```json
      {
-       "name": "Test User",
-       "email": "testuser@yourdomain.com",
-       "otp": "ENTER_YOUR_6_DIGIT_OTP",
-       "password": "TestPassword@123",
-       "confirmPassword": "TestPassword@123"
+       "email": "superadmin@samchannel.com",
+       "password": "Admin@SecurePassword2026"
      }
      ```
-   - **Expected Status:** `201 Created`. Role will be `USER`.
+   - Copy `data.accessToken` and save as `superAdminToken`.
 
-4. **Step 4: Verify MongoDB Document**
-   - In MongoDB Compass or `mongosh`:
-     ```javascript
-     use sam_channel
-     db.users.find({ email: "testuser@yourdomain.com" })
-     ```
-   - Confirm password is a `$2a$12$...` BCrypt hash.
-
-5. **Step 5: User Login**
-   - **Method:** `POST`
-   - **URL:** `http://localhost:8080/api/auth/login`
-   - **Body (raw JSON):**
+2. **Step 2: Create a PUBLIC Channel (Super Admin)**
+   - `POST http://localhost:8080/api/channels`
+   - Header: `Authorization: Bearer {{superAdminToken}}`
+   - Body:
      ```json
      {
-       "email": "testuser@yourdomain.com",
-       "password": "TestPassword@123"
+       "name": "Company Announcements",
+       "description": "General broadcast channel for the company",
+       "channelType": "PUBLIC"
      }
      ```
-   - **Expected Status:** `200 OK`.
-   - Copy `data.accessToken` from the response.
+   - Expect `201 Created`. Copy `data.id` as `publicChannelId`.
 
-6. **Step 6: Access Current User Profile**
-   - **Method:** `GET`
-   - **URL:** `http://localhost:8080/api/auth/me`
-   - **Headers:**
-     - `Authorization`: `Bearer <COPIED_ACCESS_TOKEN>`
-   - **Expected Status:** `200 OK`. Returns profile of `testuser@yourdomain.com`.
+3. **Step 3: Create a PRIVATE Channel (Super Admin)**
+   - `POST http://localhost:8080/api/channels`
+   - Header: `Authorization: Bearer {{superAdminToken}}`
+   - Body:
+     ```json
+     {
+       "name": "Leadership Team",
+       "description": "Confidential management channel",
+       "channelType": "PRIVATE"
+     }
+     ```
+   - Expect `201 Created`. Copy `data.id` as `privateChannelId`.
 
-7. **Step 7: Negative Tests**
-   - Request `/api/auth/me` without Authorization header -> Expect `401 Unauthorized`.
-   - Send tampered token -> Expect `401 Unauthorized`.
-   - Re-attempt registration with same email -> Expect `409 Conflict`.
-   - Request OTP twice within 60 seconds -> Expect `429 Too Many Requests`.
+4. **Step 4: List All Channels**
+   - `GET http://localhost:8080/api/channels`
+   - Header: `Authorization: Bearer {{superAdminToken}}`
+   - Expect `200 OK`. Both channels appear in the response.
+
+5. **Step 5: Get Channel by ID**
+   - `GET http://localhost:8080/api/channels/{{publicChannelId}}`
+   - Header: `Authorization: Bearer {{superAdminToken}}`
+   - Expect `200 OK`.
+
+6. **Step 6: User Login & Verify RBAC Restrictions**
+   - Log in with a normal registered user: `POST http://localhost:8080/api/auth/login`.
+   - Copy `data.accessToken` as `userToken` and `data.user.id` as `targetUserId`.
+   - Attempt Channel Creation with user token:
+     `POST http://localhost:8080/api/channels`
+     Header: `Authorization: Bearer {{userToken}}`
+   - Expect **`403 Forbidden`** (Normal users cannot create channels).
+
+7. **Step 7: Assign Normal User as Channel Admin**
+   - `POST http://localhost:8080/api/channels/{{publicChannelId}}/admins`
+   - Header: `Authorization: Bearer {{superAdminToken}}`
+   - Body:
+     ```json
+     {
+       "userId": "{{targetUserId}}"
+     }
+     ```
+   - Expect `201 Created`.
+
+8. **Step 8: Verify Duplicate Protection**
+   - Re-send the exact same request from Step 7.
+   - Expect **`409 Conflict`** ("User is already an assigned admin for this channel").
+
+9. **Step 9: Assign Same User to Another Channel**
+   - `POST http://localhost:8080/api/channels/{{privateChannelId}}/admins`
+   - Header: `Authorization: Bearer {{superAdminToken}}`
+   - Body: `{ "userId": "{{targetUserId}}" }`
+   - Expect `201 Created` (Confirms a user can administer multiple channels).
+
+10. **Step 10: List Assigned Admins**
+    - `GET http://localhost:8080/api/channels/{{publicChannelId}}/admins`
+    - Header: `Authorization: Bearer {{superAdminToken}}`
+    - Expect `200 OK`. The assigned user is listed without credential leaks.
+
+11. **Step 11: Security Verification for Admin Listing**
+    - `GET http://localhost:8080/api/channels/{{publicChannelId}}/admins`
+    - Header: `Authorization: Bearer {{userToken}}`
+    - Expect **`403 Forbidden`** (Only Super Admin can list assigned admins).
 
 ---
 
-## 9. Running Backend & Automated Tests
-
-### Build & Run Tests
-```powershell
-$env:JAVA_HOME = "C:\Program Files\Java\jdk-21.0.12"
-cd sam-channel-backend
-D:\apache-maven-3.9.16\bin\mvn.cmd clean test
-```
-
-### Run the Spring Boot Application
-```powershell
-$env:JAVA_HOME = "C:\Program Files\Java\jdk-21.0.12"
-cd sam-channel-backend
-D:\apache-maven-3.9.16\bin\mvn.cmd spring-boot:run
-```
-
----
-
-## 10. Automated Test Results Summary
-Executed via Maven Surefire:
-- **Total Tests:** 38
+## 7. Automated Test Suite Summary
+Executed via `mvn test`:
+- **Total Tests:** 64
 - **Failures:** 0
 - **Errors:** 0
 - **Skipped:** 0
 - **Build Status:** `BUILD SUCCESS`
 
-### Test Coverage Highlights:
-- `OtpServiceTest` (10 tests): OTP generation, expiration, 60s cooldown, BCrypt hashing, attempt count increment, max 5 attempts lockout, invalidation of prior OTPs, duplicate registration rejection, email delivery error propagation.
-- `AuthServiceTest` (9 tests): Registration assigning `USER` role, password hashing, password mismatch rejection, duplicate email conflict, login with valid credentials, incorrect password, disabled account rejection, current user retrieval.
-- `JwtServiceTest` (4 tests): JWT token generation with claims (`id`, `email`, `role`), validation, signature verification, expiration check, claim extraction.
-- `AuthControllerTest` (8 tests): Full REST contract testing with MockMvc, HTTP 200, 201, 400, 401, 409 status codes, validation constraint checks.
-- `SuperAdminBootstrapTest` (3 tests): Initial seed of Super Admin, idempotency check, existing password protection, skipping on missing credentials.
-- `JwtAuthenticationFilterTest` (3 tests): Bearer token parsing, SecurityContext authentication injection, rejection of invalid tokens.
-- `SamChannelBackendApplicationTests` (1 test): Application context and repository wiring.
-
----
-
-## 11. Prerequisites for Live Execution
-1. **MongoDB Service:** Ensure MongoDB is running on `127.0.0.1:27017` (or provide `MONGODB_URI` pointing to your MongoDB Atlas cluster).
-2. **SMTP Credentials:** If testing real email delivery, set `MAIL_USERNAME` and `MAIL_PASSWORD` with a valid Gmail App Password or organizational SMTP server. If omitted, the application will attempt to connect to localhost SMTP.
+### Breakdown:
+- `ChannelServiceTest` (15 tests): Public/private channel creation, duplicate name rejection, retrieval, not found handling, assigning USER, rejecting SUPER_ADMIN assignment, duplicate assignment prevention, multiple assignments, listing channel admins.
+- `ChannelControllerTest` (11 tests): REST contract validation, HTTP 201/200/400/404/409 responses, DTO validation.
+- `AuthServiceTest` (9 tests): Registration, password BCrypt hashing, login, current user.
+- `OtpServiceTest` (10 tests): OTP lifecycle, cooldown, brute force protection, TTL expiration.
+- `JwtServiceTest` (4 tests): Token generation, signing, verification, and claims.
+- `AuthControllerTest` (8 tests): Auth endpoint contracts.
+- `SuperAdminBootstrapTest` (3 tests): Initial bootstrap creation and idempotency.
+- `JwtAuthenticationFilterTest` (3 tests): Bearer token filtering and SecurityContext injection.
+- `SamChannelBackendApplicationTests` (1 test): Application context smoke test.

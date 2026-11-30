@@ -56,6 +56,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/send-otp").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/register").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                        // Phase 3 Channel Management authorization
+                        .requestMatchers(HttpMethod.POST, "/api/channels").hasRole("SUPER_ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/channels/*/admins").hasRole("SUPER_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/channels/*/admins").hasRole("SUPER_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/channels", "/api/channels/*").authenticated()
                         // Protected endpoints
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
                         // All other endpoints require authentication
