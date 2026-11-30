@@ -1,5 +1,6 @@
 package com.samchannel.sam_channel_backend.service;
 
+import com.samchannel.sam_channel_backend.exception.EmailDeliveryException;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
@@ -20,6 +21,12 @@ public class EmailService {
     private final JavaMailSender mailSender;
     private final String fromEmail;
 
+    @Value("${spring.mail.username:}")
+    private String mailUsername;
+
+    @Value("${spring.mail.password:}")
+    private String mailPassword;
+
     public EmailService(
             JavaMailSender mailSender,
             @Value("${app.mail.from:noreply@samchannel.com}") String fromEmail) {
@@ -28,6 +35,12 @@ public class EmailService {
     }
 
     public void sendOtpEmail(String toEmail, String otp, int validityMinutes) {
+        if (mailUsername == null || mailUsername.trim().isEmpty() ||
+            mailPassword == null || mailPassword.trim().isEmpty()) {
+            log.error("SMTP credentials not configured. Please set spring.mail.username and spring.mail.password.");
+            throw new EmailDeliveryException("Email service is not configured. Please provide spring.mail.username and spring.mail.password in application.properties.");
+        }
+
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(
@@ -47,7 +60,7 @@ public class EmailService {
             log.info("OTP verification email successfully dispatched to recipient");
         } catch (MessagingException | MailException e) {
             log.error("Failed to send OTP verification email: {}", e.getMessage());
-            throw new RuntimeException("Email delivery failed: " + e.getMessage(), e);
+            throw new EmailDeliveryException("Failed to send verification email: " + e.getMessage(), e);
         }
     }
 

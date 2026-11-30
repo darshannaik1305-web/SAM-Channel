@@ -82,6 +82,13 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error("Access denied. Insufficient permissions."));
     }
 
+    @ExceptionHandler(EmailDeliveryException.class)
+    public ResponseEntity<ApiResponse<Void>> handleEmailDeliveryException(EmailDeliveryException ex) {
+        log.error("Email delivery error: {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ApiResponse.error(ex.getMessage()));
+    }
+
     @ExceptionHandler(MailException.class)
     public ResponseEntity<ApiResponse<Void>> handleMailException(MailException ex) {
         log.error("Failed to send email: {}", ex.getMessage());
