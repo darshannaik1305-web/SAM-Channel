@@ -1,60 +1,79 @@
-import './style.css'
-import heroImg from './assets/hero.png'
-import javascriptLogo from './assets/javascript.svg'
-import viteLogo from './assets/vite.svg'
-import { setupCounter } from './counter.js'
+// Application Entry Point — Orchestrates Shell, State Subscriptions, Health Sync, and Session Bootstrap
 
-document.querySelector('#app').innerHTML = `
-<section id="center">
-  <div class="hero">
-    <img src="${heroImg}" class="base" width="170" height="179">
-    <img src="${javascriptLogo}" class="framework" alt="JavaScript logo"/>
-    <img src="${viteLogo}" class="vite" alt="Vite logo" />
-  </div>
-  <div>
-    <h1>Get started</h1>
-    <p>Edit <code>src/main.js</code> and save to test <code>HMR</code></p>
-  </div>
-  <button id="counter" type="button" class="counter"></button>
-</section>
+import './style.css';
+import { api } from './services/api';
+import { parseHashRoute, state } from './services/state';
+import { renderNavbar } from './components/navbar';
+import { renderAppRoute } from './router';
 
-<div class="ticks"></div>
+const app = document.getElementById('app');
 
-<section id="next-steps">
-  <div id="docs">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#documentation-icon"></use></svg>
-    <h2>Documentation</h2>
-    <p>Your questions, answered</p>
-    <ul>
-      <li>
-        <a href="https://vite.dev/" target="_blank">
-          <img class="logo" src="${viteLogo}" alt="" />
-          Explore Vite
-        </a>
-      </li>
-      <li>
-        <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript" target="_blank">
-          <img class="button-icon" src="${javascriptLogo}" alt="">
-          Learn more
-        </a>
-      </li>
-    </ul>
-  </div>
-  <div id="social">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#social-icon"></use></svg>
-    <h2>Connect with us</h2>
-    <p>Join the Vite community</p>
-    <ul>
-      <li><a href="https://github.com/vitejs/vite" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#github-icon"></use></svg>GitHub</a></li>
-      <li><a href="https://chat.vite.dev/" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#discord-icon"></use></svg>Discord</a></li>
-      <li><a href="https://x.com/vite_js" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#x-icon"></use></svg>X.com</a></li>
-      <li><a href="https://bsky.app/profile/vite.dev" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#bluesky-icon"></use></svg>Bluesky</a></li>
-    </ul>
-  </div>
-</section>
+function updateUI() {
+  renderAppRoute(app);
+}
 
-<div class="ticks"></div>
-<section id="spacer"></section>
-`
+// Selective state listener so timers / input edits never wipe form controls
+state.subscribe((s, reason) => {
+  if (reason === 'cooldown') {
+    const resendBtn = document.getElementById('otp-resend-btn');
+    if (resendBtn) {
+      const cd = s.otpState.cooldownSeconds;
+      resendBtn.disabled = cd > 0;
+      resendBtn.textContent = cd > 0 ? `Resend code in ${cd}s` : 'Resend Code';
+    }
+    return;
+  }
 
-setupCounter(document.querySelector('#counter'))
+  if (reason === 'otpEmail' || reason === 'draft' || reason === 'user') {
+    const navRoot = document.getElementById('navbar-root');
+    if (navRoot) renderNavbar(navRoot);
+    return;
+  }
+
+  if (reason === 'backend') {
+    const navRoot = document.getElementById('navbar-root');
+    if (navRoot) renderNavbar(navRoot);
+    const dot = document.getElementById('rail-status-dot');
+    if (dot) {
+      dot.className = `wa-rail-status-dot ${s.backendOnline === false && !api.isDemoMode() ? 'offline' : ''}`;
+    }
+    return;
+  }
+
+  updateUI();
+});
+
+// Parameterized hash navigation listener
+window.addEventListener('hashchange', () => {
+  const parsed = parseHashRoute();
+  if (parsed.view !== state.currentView || parsed.param !== state.routeParam) {
+    state.setView(parsed.view, false, parsed.param);
+  }
+});
+
+// Initial render
+updateUI();
+
+// Check backend connectivity on startup
+api.checkHealth().then(isOnline => {
+  state.setBackendOnline(isOnline);
+});
+
+// Verify existing JWT session quietly on startup
+if (api.isAuthenticated()) {
+  api
+    .getCurrentUser()
+    .then(res => {
+      if (res && res.data) {
+        state.setUser(res.data);
+        updateUI();
+      }
+    })
+    .catch(err => {
+      if (err && (err.status === 401 || err.status === 403)) {
+        api.clearSession();
+        state.user = null;
+        updateUI();
+      }
+    });
+}
