@@ -10,6 +10,7 @@ export function renderDashboardPage(container) {
   const isSuperAdmin = user.role === 'SUPER_ADMIN';
   const isChannelAdminOrSuper = user.role === 'CHANNEL_ADMIN' || isSuperAdmin;
   const isStandardUser = user.role === 'USER';
+  const isUserOrChannelAdmin = isStandardUser || user.role === 'CHANNEL_ADMIN';
 
   container.innerHTML = `
     <div class="wa-welcome-pane" style="${isStandardUser ? 'justify-content: flex-start; overflow-y: auto; padding-top: 2rem;' : ''}">
@@ -43,6 +44,15 @@ export function renderDashboardPage(container) {
           </button>
           <button type="button" class="btn-secondary" id="wa-welcome-admin-dash" style="width: auto; padding: 0 1.25rem;">
             Admin Dashboard
+          </button>
+        `
+            : ''
+        }
+        ${
+          isUserOrChannelAdmin
+            ? `
+          <button type="button" class="btn-primary wa-brutal-cta" id="wa-welcome-discover" style="width: auto; padding: 0 1.35rem;">
+            Discover Channels
           </button>
         `
             : ''
@@ -88,6 +98,7 @@ export function renderDashboardPage(container) {
   `;
 
   container.querySelector('#wa-welcome-create')?.addEventListener('click', () => state.setView('create-channel'));
+  container.querySelector('#wa-welcome-discover')?.addEventListener('click', () => state.setView('discover'));
   container.querySelector('#wa-welcome-admin-dash')?.addEventListener('click', () => state.setView('admin-dashboard'));
   container.querySelector('#wa-welcome-requests')?.addEventListener('click', () => state.setView('channel-requests'));
   container.querySelector('#wa-welcome-profile')?.addEventListener('click', () => state.setView('profile'));

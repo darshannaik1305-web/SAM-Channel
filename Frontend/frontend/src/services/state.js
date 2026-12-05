@@ -13,6 +13,7 @@ const STATIC_VIEWS = [
   'otp',
   'dashboard',
   'channels',
+  'discover',
   'create-channel',
   'admin-dashboard',
   'channel-requests',

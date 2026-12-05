@@ -9,13 +9,14 @@ export function renderWhatsappShell(rootContainer) {
   const user = state.user || api.getUser() || { name: 'User', role: 'USER' };
   const isSuperAdmin = user.role === 'SUPER_ADMIN';
   const isChannelAdminOrSuper = user.role === 'CHANNEL_ADMIN' || user.role === 'SUPER_ADMIN';
+  const isUserOrChannelAdmin = user.role === 'USER' || user.role === 'CHANNEL_ADMIN';
   const currentView = state.currentView;
   const activeChannelId = state.routeParam;
   const demoMode = api.isDemoMode();
   const online = demoMode ? true : state.backendOnline;
 
   const hasDetailFocus = !['dashboard', 'channels'].includes(currentView) || !!activeChannelId;
-  const showSidebar = !['admin-dashboard', 'channel-requests'].includes(currentView);
+  const showSidebar = !['admin-dashboard', 'channel-requests', 'discover'].includes(currentView);
 
   rootContainer.innerHTML = `
     <div class="wa-app-frame ${hasDetailFocus ? 'has-active-detail' : ''}" id="wa-app-frame">
@@ -32,6 +33,24 @@ export function renderWhatsappShell(rootContainer) {
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
             </svg>
           </button>
+
+          ${
+            isUserOrChannelAdmin
+              ? `
+            <button
+              type="button"
+              class="wa-rail-btn ${currentView === 'discover' ? 'active' : ''}"
+              id="rail-discover-btn"
+              title="Discover Channels"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
+              </svg>
+            </button>
+          `
+              : ''
+          }
 
           ${
             isChannelAdminOrSuper
@@ -174,6 +193,7 @@ export function renderWhatsappShell(rootContainer) {
 
   // Wire Rail & Sidebar Actions
   rootContainer.querySelector('#rail-channels-btn')?.addEventListener('click', () => state.setView('dashboard'));
+  rootContainer.querySelector('#rail-discover-btn')?.addEventListener('click', () => state.setView('discover'));
   rootContainer.querySelector('#rail-create-btn')?.addEventListener('click', () => state.setView('create-channel'));
   rootContainer.querySelector('#rail-admin-dash-btn')?.addEventListener('click', () => state.setView('admin-dashboard'));
   rootContainer.querySelector('#rail-requests-btn')?.addEventListener('click', () => state.setView('channel-requests'));

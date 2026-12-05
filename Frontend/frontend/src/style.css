@@ -2352,3 +2352,42 @@ code {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* -------------------------------------------------------------
+   Discover Channels Grid
+------------------------------------------------------------- */
+.wa-discover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 0.9rem;
+}
+
+.wa-discover-card {
+  background: var(--white);
+  border: 1px solid var(--wa-border);
+  border-radius: 16px;
+  padding: 1.15rem 1.2rem;
+  box-shadow: var(--shadow-wa-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+.wa-discover-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-wa-md);
+  border-color: var(--purple-300);
+}
+
+.wa-discover-card-foot {
+  margin-top: auto;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--wa-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}

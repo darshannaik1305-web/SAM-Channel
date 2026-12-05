@@ -18,12 +18,14 @@ import { renderChannelDetailPage } from './pages/channelDetailPage';
 import { renderCreateChannelPage } from './pages/createChannelPage';
 import { renderAdminDashboardPage } from './pages/adminDashboardPage';
 import { renderChannelRequestsPage } from './pages/channelRequestsPage';
+import { renderDiscoverChannelsPage } from './pages/discoverChannelsPage';
 import { renderProfilePage } from './pages/profilePage';
 import { renderAccessDeniedPage } from './pages/accessDeniedPage';
 
 const AUTH_REQUIRED_VIEWS = [
   'dashboard',
   'channels',
+  'discover',
   'channel-detail',
   'create-channel',
   'admin-dashboard',
@@ -66,6 +68,9 @@ export function renderAppRoute(appRoot) {
     switch (view) {
       case 'channels':
         renderChannelsPage(rightPane);
+        break;
+      case 'discover':
+        renderDiscoverChannelsPage(rightPane);
         break;
       case 'channel-detail':
         renderChannelDetailPage(rightPane, param);
